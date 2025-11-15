@@ -7,3 +7,7 @@ export { mergeRefs } from "./merge-refs"
 export { defaultConfig, defaultSystem } from "./preset"
 export { defaultBaseConfig } from "./preset-base"
 export * from "./styled-system"
+
+export * as dynamicTheme from "./dynamic-theme"
+export * as accessibility from "./accessibility"
+export * as performance from "./performance"
