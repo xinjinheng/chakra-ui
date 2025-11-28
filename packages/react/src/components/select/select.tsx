@@ -9,6 +9,7 @@ import {
   type UnstyledProp,
   createSlotRecipeContext,
 } from "../../styled-system"
+import { withStateLink, type WithStateLinkProps } from "../../state-management/with-state-link"
 import { CheckIcon, ChevronDownIcon, CloseIcon } from "../icons"
 
 ////////////////////////////////////////////////////////////////////////////////////
@@ -49,7 +50,7 @@ export interface SelectRootBaseProps<T extends CollectionItem = any>
     UnstyledProp {}
 
 export interface SelectRootProps<T extends CollectionItem = any>
-  extends HTMLChakraProps<"div", SelectRootBaseProps<T>> {}
+  extends HTMLChakraProps<"div", SelectRootBaseProps<T>>, WithStateLinkProps {}
 
 export interface SelectRootComponent {
   <T extends CollectionItem>(
@@ -57,7 +58,7 @@ export interface SelectRootComponent {
   ): JSX.Element
 }
 
-export const SelectRoot = withProvider<HTMLDivElement, SelectRootProps>(
+const BaseSelectRoot = withProvider<HTMLDivElement, SelectRootProps>(
   ArkSelect.Root,
   "root",
   {
@@ -65,6 +66,8 @@ export const SelectRoot = withProvider<HTMLDivElement, SelectRootProps>(
     defaultProps: { positioning: { sameWidth: true } },
   },
 ) as SelectRootComponent
+
+export const SelectRoot = withStateLink(BaseSelectRoot)
 
 ////////////////////////////////////////////////////////////////////////////////////
 

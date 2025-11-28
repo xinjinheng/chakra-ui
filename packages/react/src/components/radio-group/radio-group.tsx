@@ -14,6 +14,7 @@ import {
   type UnstyledProp,
   createSlotRecipeContext,
 } from "../../styled-system"
+import { withStateLink, type WithStateLinkProps } from "../../state-management/with-state-link"
 import { Radiomark } from "../radiomark"
 
 ////////////////////////////////////////////////////////////////////////////////////
@@ -51,13 +52,15 @@ export interface RadioGroupRootBaseProps
     UnstyledProp {}
 
 export interface RadioGroupRootProps
-  extends HTMLChakraProps<"div", RadioGroupRootBaseProps> {}
+  extends HTMLChakraProps<"div", RadioGroupRootBaseProps>, WithStateLinkProps {}
 
-export const RadioGroupRoot = withProvider<HTMLDivElement, RadioGroupRootProps>(
+const BaseRadioGroupRoot = withProvider<HTMLDivElement, RadioGroupRootProps>(
   ArkRadioGroup.Root,
   "root",
   { forwardAsChild: true },
 )
+
+export const RadioGroupRoot = withStateLink(BaseRadioGroupRoot)
 
 ////////////////////////////////////////////////////////////////////////////////////
 
