@@ -11,6 +11,7 @@ import {
 } from "../../styled-system"
 import { cx, dataAttr } from "../../utils"
 import { Loader } from "../loader"
+import { withStateLink, type WithStateLinkProps } from "../../state-management/with-state-link"
 
 const { useRecipeResult, PropsProvider, usePropsContext } = createRecipeContext(
   { key: "button" },
@@ -43,9 +44,9 @@ export interface ButtonBaseProps
     ButtonLoadingProps {}
 
 export interface ButtonProps
-  extends HTMLChakraProps<"button", ButtonBaseProps> {}
+  extends HTMLChakraProps<"button", ButtonBaseProps>, WithStateLinkProps {}
 
-export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
+const BaseButton = forwardRef<HTMLButtonElement, ButtonProps>(
   function Button(inProps, ref) {
     const propsContext = usePropsContext()
     const props = useMemo(
@@ -86,6 +87,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     )
   },
 )
+
+export const Button = withStateLink(BaseButton)
 
 Button.displayName = "Button"
 

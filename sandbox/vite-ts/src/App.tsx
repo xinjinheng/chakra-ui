@@ -1,71 +1,188 @@
+import React from 'react'
 import {
+  ChakraProvider,
   Box,
-  Button,
-  Checkbox,
-  ClientOnly,
-  HStack,
-  Heading,
-  Progress,
-  RadioGroup,
-  Skeleton,
   VStack,
-} from "@chakra-ui/react"
-import { ColorModeToggle } from "./components/color-mode-toggle"
+  HStack,
+  FormControl,
+  FormLabel,
+  FormHelperText,
+  Heading,
+  Text
+} from '@chakra-ui/react'
+import { StateManagementProvider, StateDebugger } from '@chakra-ui/react/state-management'
+import {
+  Button,
+  Input,
+  Select,
+  Checkbox,
+  RadioGroup,
+  Radio,
+  RadioGroupLabel
+} from '@chakra-ui/react'
 
-export default function Page() {
+const App: React.FC = () => {
   return (
-    <Box textAlign="center" fontSize="xl" pt="30vh">
-      <VStack gap="8">
-        <img alt="chakra logo" src="/static/logo.svg" width="80" height="80" />
-        <Heading size="2xl" letterSpacing="tight">
-          Welcome to Chakra UI v3 + Vite
-        </Heading>
+    <ChakraProvider>
+      <StateManagementProvider defaultDebugMode={true}>
+        <Box maxWidth="800px" margin="auto" padding="4">
+          <Heading as="h1" size="xl" mb="6">状态联动演示</Heading>
+          
+          <Text mb="6">这个表单演示了Chakra UI组件之间的状态联动功能：</Text>
+          
+          <VStack spacing="6" align="stretch">
+            {/* 示例1：输入框内容变化时自动启用按钮 */}
+            <Box p="4" borderWidth="1px" borderRadius="md">
+              <Heading as="h2" size="md" mb="4">示例1：输入框内容变化时自动启用按钮</Heading>
+              <FormControl>
+                <FormLabel>姓名</FormLabel>
+                <Input
+                  id="name-input"
+                  placeholder="请输入姓名"
+                  initialState=""
+                  links={[
+                    {
+                      source: "name-input",
+                      target: "submit-button",
+                      condition: (sourceValue, targetValue) => sourceValue.trim().length > 0,
+                      action: () => ({ disabled: false })
+                    },
+                    {
+                      source: "name-input",
+                      target: "submit-button",
+                      condition: (sourceValue, targetValue) => sourceValue.trim().length === 0,
+                      action: () => ({ disabled: true })
+                    }
+                  ]}
+                />
+                <FormHelperText>输入姓名后提交按钮将被启用</FormHelperText>
+              </FormControl>
+              <Button id="submit-button" mt="4" disabled>提交</Button>
+            </Box>
 
-        <HStack gap="10">
-          <Checkbox.Root defaultChecked>
-            <Checkbox.HiddenInput />
-            <Checkbox.Control>
-              <Checkbox.Indicator />
-            </Checkbox.Control>
-            <Checkbox.Label>Checkbox</Checkbox.Label>
-          </Checkbox.Root>
+            {/* 示例2：选择框选中时显示对应输入项 */}
+            <Box p="4" borderWidth="1px" borderRadius="md">
+              <Heading as="h2" size="md" mb="4">示例2：选择框选中时显示对应输入项</Heading>
+              <FormControl>
+                <FormLabel>是否有工作经验？</FormLabel>
+                <RadioGroup id="experience-radio">
+                  <RadioGroupLabel>是否有工作经验？</RadioGroupLabel>
+                  <HStack spacing="4">
+                    <Radio value="yes">是</Radio>
+                    <Radio value="no">否</Radio>
+                  </HStack>
+                </RadioGroup>
+                <FormHelperText>选择“是”后将显示工作经验输入框</FormHelperText>
+              </FormControl>
+              
+              <Input
+                id="experience-input"
+                placeholder="请输入工作经验年限"
+                type="number"
+                min="0"
+                initialState=""
+                links={[
+                  {
+                    source: "experience-radio",
+                    target: "experience-input",
+                    condition: (sourceValue) => sourceValue === "yes",
+                    action: () => ({ display: "block" })
+                  },
+                  {
+                    source: "experience-radio",
+                    target: "experience-input",
+                    condition: (sourceValue) => sourceValue === "no",
+                    action: () => ({ display: "none" })
+                  }
+                ]}
+                style={{ display: "none" }}
+              />
+            </Box>
 
-          <RadioGroup.Root display="inline-flex" defaultValue="1">
-            <RadioGroup.Item value="1" mr="2">
-              <RadioGroup.ItemHiddenInput />
-              <RadioGroup.ItemControl>
-                <RadioGroup.ItemIndicator />
-              </RadioGroup.ItemControl>
-              <RadioGroup.ItemText lineHeight="1">Radio</RadioGroup.ItemText>
-            </RadioGroup.Item>
+            {/* 示例3：复选框选中时启用相关选择器 */}
+            <Box p="4" borderWidth="1px" borderRadius="md">
+              <Heading as="h2" size="md" mb="4">示例3：复选框选中时启用相关选择器</Heading>
+              <FormControl>
+                <Checkbox id="skills-checkbox">我有编程技能</Checkbox>
+              </FormControl>
+              
+              <Select
+                id="skills-select"
+                placeholder="请选择您的技能"
+                disabled
+                links={[
+                  {
+                    source: "skills-checkbox",
+                    target: "skills-select",
+                    condition: (sourceValue) => sourceValue,
+                    action: () => ({ disabled: false })
+                  },
+                  {
+                    source: "skills-checkbox",
+                    target: "skills-select",
+                    condition: (sourceValue) => !sourceValue,
+                    action: () => ({ disabled: true })
+                  }
+                ]}
+              >
+                <option value="javascript">JavaScript</option>
+                <option value="typescript">TypeScript</option>
+                <option value="python">Python</option>
+                <option value="java">Java</option>
+              </Select>
+            </Box>
 
-            <RadioGroup.Item value="2">
-              <RadioGroup.ItemHiddenInput />
-              <RadioGroup.ItemControl>
-                <RadioGroup.ItemIndicator />
-              </RadioGroup.ItemControl>
-              <RadioGroup.ItemText lineHeight="1">Radio</RadioGroup.ItemText>
-            </RadioGroup.Item>
-          </RadioGroup.Root>
-        </HStack>
-
-        <Progress.Root width="300px" value={65} striped>
-          <Progress.Track>
-            <Progress.Range />
-          </Progress.Track>
-        </Progress.Root>
-
-        <HStack>
-          <Button>Let's go!</Button>
-          <Button variant="outline">bun install @chakra-ui/react</Button>
-        </HStack>
-      </VStack>
-
-      <Box pos="absolute" top="4" right="4">
-        <ClientOnly fallback={<Skeleton w="10" h="10" rounded="md" />}>
-          <ColorModeToggle />
-        </ClientOnly>
-      </Box>
-    </Box>
+            {/* 示例4：多个条件组合 */}
+            <Box p="4" borderWidth="1px" borderRadius="md">
+              <Heading as="h2" size="md" mb="4">示例4：多个条件组合</Heading>
+              <FormControl>
+                <FormLabel>邮箱</FormLabel>
+                <Input
+                  id="email-input"
+                  placeholder="请输入邮箱"
+                  initialState=""
+                />
+                <FormHelperText>需要同时满足姓名、邮箱和工作经验的条件</FormHelperText>
+              </FormControl>
+              
+              <Button
+                id="multi-condition-button"
+                mt="4"
+                disabled
+                links={[
+                  {
+                    source: "name-input",
+                    target: "multi-condition-button",
+                    condition: (sourceValue, targetValue) => {
+                      const nameValid = sourceValue.trim().length > 0
+                      const emailValid = states["email-input"]?.includes("@") ?? false
+                      const experienceValid = states["experience-radio"]?.length > 0 ?? false
+                      return nameValid && emailValid && experienceValid
+                    },
+                    action: () => ({ disabled: false })
+                  },
+                  {
+                    source: "name-input",
+                    target: "multi-condition-button",
+                    condition: (sourceValue, targetValue) => {
+                      const nameValid = sourceValue.trim().length > 0
+                      const emailValid = states["email-input"]?.includes("@") ?? false
+                      const experienceValid = states["experience-radio"]?.length > 0 ?? false
+                      return !(nameValid && emailValid && experienceValid)
+                    },
+                    action: () => ({ disabled: true })
+                  }
+                ]}
+              >
+                完成所有条件
+              </Button>
+            </Box>
+          </VStack>
+        </Box>
+        <StateDebugger />
+      </StateManagementProvider>
+    </ChakraProvider>
   )
 }
+
+export default App

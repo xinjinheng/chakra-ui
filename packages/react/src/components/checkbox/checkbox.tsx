@@ -13,6 +13,7 @@ import {
   chakra,
   createSlotRecipeContext,
 } from "../../styled-system"
+import { withStateLink, type WithStateLinkProps } from "../../state-management/with-state-link"
 import { Checkmark } from "../checkmark"
 
 ////////////////////////////////////////////////////////////////////////////////////
@@ -50,13 +51,15 @@ export interface CheckboxRootBaseProps
     UnstyledProp {}
 
 export interface CheckboxRootProps
-  extends HTMLChakraProps<"label", CheckboxRootBaseProps> {}
+  extends HTMLChakraProps<"label", CheckboxRootBaseProps>, WithStateLinkProps {}
 
-export const CheckboxRoot = withProvider<HTMLLabelElement, CheckboxRootProps>(
+const BaseCheckboxRoot = withProvider<HTMLLabelElement, CheckboxRootProps>(
   ArkCheckbox.Root,
   "root",
   { forwardAsChild: true },
 )
+
+export const CheckboxRoot = withStateLink(BaseCheckboxRoot)
 
 export const CheckboxPropsProvider =
   PropsProvider as React.Provider<CheckboxRootBaseProps>
