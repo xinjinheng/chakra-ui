@@ -74,60 +74,136 @@ async function main() {
   const dir = getBaseDirectory()
   const publicDir = getWwwOutput()
 
-  const pkgJson = readFileSync(join(dir, "package.json"), "utf-8")
+  let pkgJsonContent: string
+  let dependencies: string[] = []
 
-  const dependencies = Object.keys(JSON.parse(pkgJson).dependencies).filter(
-    (dep) => !excludedDependencies.includes(dep),
-  )
+  try {
+    pkgJsonContent = readFileSync(join(dir, "package.json"), "utf-8")
+    dependencies = Object.keys(JSON.parse(pkgJsonContent).dependencies || {}).filter(
+      (dep) => !excludedDependencies.includes(dep),
+    )
+  } catch (error) {
+    consola.error("Failed to read package.json or parse dependencies", { error })
+    process.exit(1)
+  }
 
   const srcDir = join(dir, "src", "ui")
-  //   const examplesDir = join(dir, "src", "examples")
+  let files: string[] = []
 
-  const files = readdirSync(srcDir, { encoding: "utf-8" })
+  try {
+    files = readdirSync(srcDir, { encoding: "utf-8" })
+  } catch (error) {
+    consola.error(`Failed to read directory: ${srcDir}`, { error })
+    process.exit(1)
+  }
 
-  const result = files.map((file) => {
-    const filePath = join(srcDir, file)
-    const content = readFileSync(filePath, "utf-8")
-    const { npmDependencies, fileDependencies } = getDependencies(
-      getImports(content),
-      dependencies,
-    )
-    return {
-      path: join(publicDir, "compositions", setFileExtension(file, ".json")),
-      data: {
-        type: "composition",
-        npmDependencies: Array.from(npmDependencies),
-        fileDependencies: Array.from(fileDependencies),
-        id: getFileName(file),
-        file: { name: file, content: content.replace("compositions/ui", ".") },
-        component: getComponentName(file),
-      },
+  const totalFiles = files.length
+  let processedFiles = 0
+  let successfulFiles = 0
+  let failedFiles = 0
+  const errors: any[] = []
+  const result = []
+
+  consola.info(`Starting to process ${totalFiles} composition files...`)
+
+  for (const file of files) {
+    processedFiles++
+    try {
+      consola.info(`Processing file ${processedFiles}/${totalFiles}: ${file}`)
+      const filePath = join(srcDir, file)
+      const content = readFileSync(filePath, "utf-8")
+      const { npmDependencies, fileDependencies } = getDependencies(
+        getImports(content),
+        dependencies,
+      )
+      result.push({
+        path: join(publicDir, "compositions", setFileExtension(file, ".json")),
+        data: {
+          type: "composition",
+          npmDependencies: Array.from(npmDependencies),
+          fileDependencies: Array.from(fileDependencies),
+          id: getFileName(file),
+          file: { name: file, content: content.replace("compositions/ui", ".") },
+          component: getComponentName(file),
+        },
+      })
+      successfulFiles++
+    } catch (error) {
+      failedFiles++
+      errors.push({ file, error })
+      consola.error(`Failed to process file: ${file}`, { error })
     }
-  })
+  }
 
-  result.push({
-    path: join(publicDir, "compositions", "index.json"),
-    //@ts-expect-error
-    data: result.map(({ data }) => ({
-      type: data.type,
-      id: data.id,
-      file: data.file.name,
-      component: data.component,
-      npmDependencies: data.npmDependencies,
-      fileDependencies: data.fileDependencies,
-    })),
-  })
+  consola.info(`Processing completed: ${successfulFiles}/${totalFiles} files succeeded, ${failedFiles}/${totalFiles} failed`)
 
-  ensureDirSync(join(publicDir, "compositions"))
+  // Add index file
+  try {
+    result.push({
+      path: join(publicDir, "compositions", "index.json"),
+      //@ts-expect-error
+      data: result.map(({ data }) => ({
+        type: data.type,
+        id: data.id,
+        file: data.file.name,
+        component: data.component,
+        npmDependencies: data.npmDependencies,
+        fileDependencies: data.fileDependencies,
+      })),
+    })
+  } catch (error) {
+    consola.error("Failed to create index file data", { error })
+    errors.push({ file: "index.json", error })
+  }
 
-  const promises = result.map(({ path, data }) => {
-    const content = JSON.stringify(data, null, 2)
-    return writeFile(path, content)
-  })
+  // Ensure output directory exists
+  const outputDir = join(publicDir, "compositions")
+  ensureDirSync(outputDir)
 
-  await Promise.all(promises)
+  // Write files
+  const writeErrors: any[] = []
+  let writtenFiles = 0
 
-  consola.success("Composition files generated 🎉. Happy coding!")
+  consola.info(`Writing composition files to ${outputDir}...`)
+  for (const item of result) {
+    try {
+      const content = JSON.stringify(item.data, null, 2)
+      await writeFile(item.path, content)
+      writtenFiles++
+    } catch (error) {
+      writeErrors.push({ path: item.path, error })
+      consola.error(`Failed to write file: ${item.path}`, { error })
+    }
+  }
+
+  consola.info(`Writing completed: ${writtenFiles} files written, ${writeErrors.length} write errors`)
+
+  // Generate error report
+  if (errors.length > 0 || writeErrors.length > 0) {
+    consola.error(`\n=== Error Report ===`)
+    if (errors.length > 0) {
+      consola.error(`\nProcessing Errors (${errors.length}):`)
+      errors.forEach((err, idx) => {
+        consola.error(`${idx + 1}. File: ${err.file}`)
+        consola.error(`   Error: ${err.error.message}`)
+      })
+    }
+    if (writeErrors.length > 0) {
+      consola.error(`\nWrite Errors (${writeErrors.length}):`)
+      writeErrors.forEach((err, idx) => {
+        consola.error(`${idx + 1}. File: ${err.path}`)
+        consola.error(`   Error: ${err.error.message}`)
+      })
+    }
+    consola.error(`\nTotal Errors: ${errors.length + writeErrors.length}`)
+  } else {
+    consola.success("Composition files generated 🎉. Happy coding!")
+  }
+
+  // Exit with error code if there were any errors
+  if (errors.length > 0 || writeErrors.length > 0) {
+    process.exit(1)
+  }
 }
 
 main().catch((err) => {
