@@ -3,39 +3,69 @@ import { ensureDirSync } from "fs-extra"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { ProjectSdk } from "../utils/project-sdk"
+import { errorHandler } from "../utils/error-handler"
 
 async function main() {
   const project = new ProjectSdk()
+  
+  // 设置总操作数
+  errorHandler.setTotal(project.components.length)
 
-  const promises = project.components.map(async (component) => {
-    const examples = await project.parseExamples(component)
-    const snippet = project.getSnippetCode(component)
+  const results = []
+  
+  for (const component of project.components) {
+    const examples = await errorHandler.executeWithRetry(
+      () => project.parseExamples(component),
+      { component, timeout: 10000 }
+    )
+    
+    const snippet = errorHandler.executeWithCatch(
+      () => project.getSnippetCode(component),
+      { component }
+    )
+    
     const file = snippet ? project.getSnippetImportPath(component) : undefined
-    return { name: component, file, snippet, examples }
-  })
-  const result = await Promise.all(promises)
+    
+    if (examples && examples.length > 0) {
+      results.push({ name: component, file, snippet, examples })
+    }
+    
+    // 显示进度
+    errorHandler.showProgress()
+  }
 
-  const writePromises = result
-    .filter((json) => json.examples.length > 0)
-    .map((json) => {
-      ensureDirSync(join(project.publicPath, "r", "examples"))
-      return writeFile(
+  const writePromises = results.map((json) => {
+    ensureDirSync(join(project.publicPath, "r", "examples"))
+    
+    return errorHandler.executeWithRetry(
+      () => writeFile(
         join(project.publicPath, "r", "examples", `${json.name}.json`),
         JSON.stringify(json, null, 2),
-      )
-    })
+      ),
+      { component: json.name, file: `${json.name}.json`, timeout: 10000 }
+    )
+  })
 
-  const indexContent = result.flatMap((json) =>
+  const indexContent = results.flatMap((json) =>
     json.examples.map((ex) => ex.name),
   )
 
   await Promise.all([
     ...writePromises,
-    writeFile(
-      join(project.publicPath, "r", "examples", "index.json"),
-      JSON.stringify(uniq(indexContent), null, 2),
-    ),
+    errorHandler.executeWithRetry(
+      () => writeFile(
+        join(project.publicPath, "r", "examples", "index.json"),
+        JSON.stringify(uniq(indexContent), null, 2),
+      ),
+      { file: "index.json", timeout: 10000 }
+    )
   ])
+  
+  // 显示错误汇总报告
+  errorHandler.showErrorReport()
 }
 
-main()
+main().catch((err) => {
+  errorHandler.executeWithCatch(() => { throw err; });
+  process.exit(1);
+});

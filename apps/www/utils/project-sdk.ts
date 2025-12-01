@@ -5,6 +5,7 @@ import { dirname, extname, join, parse, resolve } from "node:path"
 import { trainCase } from "scule"
 import { Project } from "ts-morph"
 import { chartComponents, isChartComponent } from "./shared"
+import { errorHandler } from "./error-handler"
 
 const excludeSet = new Map([
   ["checkbox", ["checkbox-card-*.tsx"]],
@@ -202,44 +203,69 @@ export class ProjectSdk {
     return this.isImportFromModule(content, importPath)
   }
 
-  parseExample(component: string, file: string): ParseExampleResult {
-    const content = readFileSync(resolve(this.examplesDir, file), "utf-8")
-    const hasSnippet = this.hasSnippet(content, component)
-    const { npmDependencies, fileDependencies } = this.getDependencies(content)
+  parseExample(component: string, file: string): ParseExampleResult | null {
+    const content = errorHandler.executeWithCatch(
+      () => readFileSync(resolve(this.examplesDir, file), "utf-8"),
+      { component, file }
+    )
+    
+    if (!content) return null
+    
+    try {
+      const hasSnippet = this.hasSnippet(content, component)
+      const { npmDependencies, fileDependencies } = this.getDependencies(content)
 
-    const importPaths = this.getImportPaths(content).map(refine)
+      const importPaths = this.getImportPaths(content).map(refine)
 
-    const snippetImportPath = refine(this.getSnippetImportPath(component))
+      const snippetImportPath = refine(this.getSnippetImportPath(component))
 
-    const importPath =
-      importPaths.find((path) => path.includes(snippetImportPath)) ||
-      `import { ${component.split("-").map(trainCase).join("")} } from "@chakra-ui/react"`
+      const importPath = 
+        importPaths.find((path) => path.includes(snippetImportPath)) ||
+        `import { ${component.split("-").map(trainCase).join("")} } from "@chakra-ui/react"`
 
-    const finalContent = this.stripImports(content)
-    const finalName = parse(file).name
+      const finalContent = this.stripImports(content)
+      const finalName = parse(file).name
 
-    return {
-      name: finalName,
-      content: finalContent,
-      hasSnippet,
-      importPaths,
-      importPath,
-      npmDependencies,
-      fileDependencies,
+      return {
+        name: finalName,
+        content: finalContent,
+        hasSnippet,
+        importPaths,
+        importPath,
+        npmDependencies,
+        fileDependencies,
+      }
+    } catch (error) {
+      errorHandler.executeWithCatch(() => { throw error; }, { component, file })
+      return null
     }
   }
 
   async parseExamples(component: string): Promise<ParseExampleResult[]> {
-    const examples = await this.getExamples(component)
-    return Promise.all(
+    const examples = await errorHandler.executeWithRetry(
+      () => this.getExamples(component),
+      { component }
+    )
+    
+    if (!examples) return []
+    
+    const results = await Promise.all(
       examples.map((file) => this.parseExample(component, file)),
     )
+    
+    return results.filter((result): result is ParseExampleResult => result !== null)
   }
 
   getSnippetCode(component: string): string | null {
     const snippetPath = this.getSnippetPath(component)
     if (!existsSync(snippetPath)) return null
-    return refine(readFileSync(snippetPath, "utf-8"))
+    
+    const content = errorHandler.executeWithCatch(
+      () => readFileSync(snippetPath, "utf-8"),
+      { component, file: snippetPath }
+    )
+    
+    return content ? refine(content) : null
   }
 
   private isNpmDependency(dependencies: string[], importString: string) {
@@ -253,34 +279,51 @@ export class ProjectSdk {
   }
 
   private getInstalledDependencies(): string[] {
-    const pkgJson = readFileSync(
-      join(this.compositionsDir, "package.json"),
-      "utf-8",
+    const pkgJsonContent = errorHandler.executeWithCatch(
+      () => readFileSync(join(this.compositionsDir, "package.json"), "utf-8"),
+      { file: join(this.compositionsDir, "package.json") }
     )
-    return Object.keys(JSON.parse(pkgJson).dependencies).filter(
+    
+    if (!pkgJsonContent) return []
+    
+    const pkgJson = errorHandler.executeWithCatch(
+      () => JSON.parse(pkgJsonContent),
+      { file: join(this.compositionsDir, "package.json") }
+    )
+    
+    return pkgJson?.dependencies ? Object.keys(pkgJson.dependencies).filter(
       (dep) => !nativeDependencies.has(dep),
-    )
+    ) : []
   }
 
   getDependencies(content: string): SnippetDependencies {
-    const imports = this.getImportSpecifiers(content)
-    const dependencies = this.getInstalledDependencies()
+    try {
+      const imports = this.getImportSpecifiers(content)
+      const dependencies = this.getInstalledDependencies()
 
-    const fileDependencies: string[] = []
-    const npmDependencies: string[] = []
+      const fileDependencies: string[] = []
+      const npmDependencies: string[] = []
 
-    imports.forEach((mod) => {
-      if (this.isNpmDependency(dependencies, mod)) {
-        const resolved = dependencies.find((dep) => mod.startsWith(dep))
-        if (resolved) npmDependencies.push(resolved)
-      } else if (this.isFileDependency(mod)) {
-        fileDependencies.push(mod)
+      imports.forEach((mod) => {
+        try {
+          if (this.isNpmDependency(dependencies, mod)) {
+            const resolved = dependencies.find((dep) => mod.startsWith(dep))
+            if (resolved) npmDependencies.push(resolved)
+          } else if (this.isFileDependency(mod)) {
+            fileDependencies.push(mod)
+          }
+        } catch (error) {
+          errorHandler.executeWithCatch(() => { throw error; }, { import: mod })
+        }
+      })
+
+      return {
+        npmDependencies: npmDependencies.length ? npmDependencies : undefined,
+        fileDependencies: fileDependencies.length ? fileDependencies : undefined,
       }
-    })
-
-    return {
-      npmDependencies: npmDependencies.length ? npmDependencies : undefined,
-      fileDependencies: fileDependencies.length ? fileDependencies : undefined,
+    } catch (error) {
+      errorHandler.executeWithCatch(() => { throw error; }, { operation: 'getDependencies' })
+      return {}
     }
   }
 }
