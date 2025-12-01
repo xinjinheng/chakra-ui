@@ -5,6 +5,53 @@ import { dirname, extname, join, parse, resolve } from "node:path"
 import { trainCase } from "scule"
 import { Project } from "ts-morph"
 import { chartComponents, isChartComponent } from "./shared"
+import { consola } from "consola"
+
+// 重试配置
+const RETRY_CONFIG = {
+  maxAttempts: parseInt(process.env.EXAMPLE_RETRY_ATTEMPTS || "3"),
+  delayMs: parseInt(process.env.EXAMPLE_RETRY_DELAY || "1000"),
+};
+
+// 超时配置
+const TIMEOUT_CONFIG = {
+  fileRead: parseInt(process.env.EXAMPLE_FILE_READ_TIMEOUT || "10000"), // 10秒
+  jsonParse: parseInt(process.env.EXAMPLE_JSON_PARSE_TIMEOUT || "5000"), // 5秒
+};
+
+// 重试函数
+function retry<T>(fn: () => Promise<T>, name: string, context?: Record<string, any>): Promise<T> {
+  let attempt = 0;
+  const tryAgain = async (): Promise<T> => {
+    attempt++;
+    try {
+      return await fn();
+    } catch (error) {
+      if (attempt >= RETRY_CONFIG.maxAttempts) {
+        consola.error(`Failed to ${name} after ${attempt} attempts`, { error, context });
+        throw error;
+      }
+      consola.warn(`Failed to ${name} (attempt ${attempt}/${RETRY_CONFIG.maxAttempts}), retrying...`, { error, context });
+      await new Promise(resolve => setTimeout(resolve, RETRY_CONFIG.delayMs));
+      return tryAgain();
+    }
+  };
+  return tryAgain();
+}
+
+// 超时函数
+function withTimeout<T>(fn: () => Promise<T>, timeoutMs: number, name: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timeoutId = setTimeout(() => {
+      reject(new Error(`Timeout while ${name} (${timeoutMs}ms exceeded)`));
+    }, timeoutMs);
+
+    fn()
+      .then(resolve)
+      .catch(reject)
+      .finally(() => clearTimeout(timeoutId));
+  });
+}
 
 const excludeSet = new Map([
   ["checkbox", ["checkbox-card-*.tsx"]],
@@ -191,10 +238,15 @@ export class ProjectSdk {
   getExamples(component: string): Promise<string[]> {
     const ignore = excludeSet.get(component) ?? []
     const chartDir = isChartComponent(component) ? "charts/" : ""
-    return glob(`${chartDir}${component}-*.tsx`, {
-      cwd: this.examplesDir,
-      ignore: ignore.concat("*-table.tsx"),
-    })
+    const pattern = `${chartDir}${component}-*.tsx`
+    return retry(
+      () => glob(pattern, {
+        cwd: this.examplesDir,
+        ignore: ignore.concat("*-table.tsx"),
+      }),
+      "get examples",
+      { component, pattern, examplesDir: this.examplesDir }
+    )
   }
 
   hasSnippet(content: string, component: string): boolean {
@@ -202,44 +254,75 @@ export class ProjectSdk {
     return this.isImportFromModule(content, importPath)
   }
 
-  parseExample(component: string, file: string): ParseExampleResult {
-    const content = readFileSync(resolve(this.examplesDir, file), "utf-8")
-    const hasSnippet = this.hasSnippet(content, component)
-    const { npmDependencies, fileDependencies } = this.getDependencies(content)
+  async parseExample(component: string, file: string): Promise<ParseExampleResult> {
+    try {
+      const filePath = resolve(this.examplesDir, file)
+      const content = await withTimeout(
+        async () => readFileSync(filePath, "utf-8"),
+        TIMEOUT_CONFIG.fileRead,
+        `reading file ${file}`
+      )
+      const hasSnippet = this.hasSnippet(content, component)
+      const { npmDependencies, fileDependencies } = this.getDependencies(content)
 
-    const importPaths = this.getImportPaths(content).map(refine)
+      const importPaths = this.getImportPaths(content).map(refine)
 
-    const snippetImportPath = refine(this.getSnippetImportPath(component))
+      const snippetImportPath = refine(this.getSnippetImportPath(component))
 
-    const importPath =
-      importPaths.find((path) => path.includes(snippetImportPath)) ||
-      `import { ${component.split("-").map(trainCase).join("")} } from "@chakra-ui/react"`
+      const importPath = 
+        importPaths.find((path) => path.includes(snippetImportPath)) ||
+        `import { ${component.split("-").map(trainCase).join("")} } from "@chakra-ui/react"`
 
-    const finalContent = this.stripImports(content)
-    const finalName = parse(file).name
+      const finalContent = this.stripImports(content)
+      const finalName = parse(file).name
 
-    return {
-      name: finalName,
-      content: finalContent,
-      hasSnippet,
-      importPaths,
-      importPath,
-      npmDependencies,
-      fileDependencies,
+      return {
+        name: finalName,
+        content: finalContent,
+        hasSnippet,
+        importPaths,
+        importPath,
+        npmDependencies,
+        fileDependencies,
+      }
+    } catch (error) {
+      consola.error(`Failed to parse example file: ${file} for component: ${component}`, { error })
+      throw error
     }
   }
 
   async parseExamples(component: string): Promise<ParseExampleResult[]> {
     const examples = await this.getExamples(component)
-    return Promise.all(
-      examples.map((file) => this.parseExample(component, file)),
-    )
+    const results: ParseExampleResult[] = []
+    const errors: any[] = []
+
+    for (const file of examples) {
+      try {
+        const result = await this.parseExample(component, file)
+        results.push(result)
+      } catch (error) {
+        errors.push({ component, file, error })
+        consola.warn(`Skipping example file: ${file} for component: ${component} due to error`)
+      }
+    }
+
+    if (errors.length > 0) {
+      consola.warn(`Parsed ${results.length} examples for component: ${component}, skipped ${errors.length} due to errors`)
+    }
+
+    return results
   }
 
   getSnippetCode(component: string): string | null {
-    const snippetPath = this.getSnippetPath(component)
-    if (!existsSync(snippetPath)) return null
-    return refine(readFileSync(snippetPath, "utf-8"))
+    try {
+      const snippetPath = this.getSnippetPath(component)
+      if (!existsSync(snippetPath)) return null
+      const content = readFileSync(snippetPath, "utf-8")
+      return refine(content)
+    } catch (error) {
+      consola.error(`Failed to read snippet file for component: ${component}`, { error })
+      return null
+    }
   }
 
   private isNpmDependency(dependencies: string[], importString: string) {
@@ -252,19 +335,31 @@ export class ProjectSdk {
     )
   }
 
-  private getInstalledDependencies(): string[] {
-    const pkgJson = readFileSync(
-      join(this.compositionsDir, "package.json"),
-      "utf-8",
-    )
-    return Object.keys(JSON.parse(pkgJson).dependencies).filter(
-      (dep) => !nativeDependencies.has(dep),
-    )
+  private async getInstalledDependencies(): Promise<string[]> {
+    try {
+      const pkgJsonPath = join(this.compositionsDir, "package.json")
+      const pkgJsonContent = await withTimeout(
+        async () => readFileSync(pkgJsonPath, "utf-8"),
+        TIMEOUT_CONFIG.fileRead,
+        `reading package.json`
+      )
+      const pkgJson = await withTimeout(
+        async () => JSON.parse(pkgJsonContent),
+        TIMEOUT_CONFIG.jsonParse,
+        `parsing package.json`
+      )
+      return Object.keys(pkgJson.dependencies || {}).filter(
+        (dep) => !nativeDependencies.has(dep),
+      )
+    } catch (error) {
+      consola.error(`Failed to get installed dependencies`, { error })
+      return []
+    }
   }
 
-  getDependencies(content: string): SnippetDependencies {
+  async getDependencies(content: string): Promise<SnippetDependencies> {
     const imports = this.getImportSpecifiers(content)
-    const dependencies = this.getInstalledDependencies()
+    const dependencies = await this.getInstalledDependencies()
 
     const fileDependencies: string[] = []
     const npmDependencies: string[] = []
