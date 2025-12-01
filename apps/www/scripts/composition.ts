@@ -4,6 +4,7 @@ import { ensureDirSync } from "fs-extra"
 import { readFileSync, readdirSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import { basename, extname, join } from "node:path"
+import { errorHandler } from "../utils/error-handler"
 
 function getBaseDirectory() {
   const dir = findUpSync("compositions", { type: "directory" })
@@ -71,66 +72,140 @@ const getComponentName = (file: string) =>
   getFileName(file).split("-").map(camelCase).join("")
 
 async function main() {
-  const dir = getBaseDirectory()
-  const publicDir = getWwwOutput()
+  const dir = errorHandler.executeWithCatch(() => getBaseDirectory(), { file: "compositions directory" })
+  const publicDir = errorHandler.executeWithCatch(() => getWwwOutput(), { file: "public directory" })
 
-  const pkgJson = readFileSync(join(dir, "package.json"), "utf-8")
+  if (!dir || !publicDir) {
+    consola.error("Failed to find required directories")
+    return
+  }
 
-  const dependencies = Object.keys(JSON.parse(pkgJson).dependencies).filter(
+  // 读取 package.json
+  const pkgJsonContent = errorHandler.executeWithCatch(
+    () => readFileSync(join(dir, "package.json"), "utf-8"),
+    { file: join(dir, "package.json") }
+  )
+
+  if (!pkgJsonContent) {
+    consola.error("Failed to read package.json")
+    return
+  }
+
+  // 解析 package.json
+  const pkgJson = errorHandler.executeWithCatch(
+    () => JSON.parse(pkgJsonContent),
+    { file: join(dir, "package.json") }
+  )
+
+  if (!pkgJson?.dependencies) {
+    consola.error("Failed to parse dependencies from package.json")
+    return
+  }
+
+  const dependencies = Object.keys(pkgJson.dependencies).filter(
     (dep) => !excludedDependencies.includes(dep),
   )
 
   const srcDir = join(dir, "src", "ui")
-  //   const examplesDir = join(dir, "src", "examples")
+  
+  // 读取 src 目录下的文件
+  const files = errorHandler.executeWithCatch(
+    () => readdirSync(srcDir, { encoding: "utf-8" }),
+    { file: srcDir }
+  )
 
-  const files = readdirSync(srcDir, { encoding: "utf-8" })
+  if (!files) {
+    consola.error("Failed to read files from src directory")
+    return
+  }
 
-  const result = files.map((file) => {
+  // 设置总操作数
+  errorHandler.setTotal(files.length)
+
+  const result = []
+  
+  for (const file of files) {
     const filePath = join(srcDir, file)
-    const content = readFileSync(filePath, "utf-8")
-    const { npmDependencies, fileDependencies } = getDependencies(
-      getImports(content),
-      dependencies,
+    
+    // 读取文件内容
+    const content = errorHandler.executeWithCatch(
+      () => readFileSync(filePath, "utf-8"),
+      { file: filePath }
     )
-    return {
-      path: join(publicDir, "compositions", setFileExtension(file, ".json")),
-      data: {
-        type: "composition",
-        npmDependencies: Array.from(npmDependencies),
-        fileDependencies: Array.from(fileDependencies),
-        id: getFileName(file),
-        file: { name: file, content: content.replace("compositions/ui", ".") },
-        component: getComponentName(file),
-      },
+    
+    if (!content) {
+      errorHandler.showProgress()
+      continue
     }
-  })
+    
+    try {
+      const imports = getImports(content)
+      const { npmDependencies, fileDependencies } = getDependencies(imports, dependencies)
+      
+      result.push({
+        path: join(publicDir, "compositions", setFileExtension(file, ".json")),
+        data: {
+          type: "composition",
+          npmDependencies: Array.from(npmDependencies),
+          fileDependencies: Array.from(fileDependencies),
+          id: getFileName(file),
+          file: { name: file, content: content.replace("compositions/ui", ".") },
+          component: getComponentName(file),
+        },
+      })
+    } catch (error) {
+      errorHandler.executeWithCatch(() => { throw error; }, { file: filePath })
+    }
+    
+    // 显示进度
+    errorHandler.showProgress()
+  }
 
-  result.push({
-    path: join(publicDir, "compositions", "index.json"),
-    //@ts-expect-error
-    data: result.map(({ data }) => ({
-      type: data.type,
-      id: data.id,
-      file: data.file.name,
-      component: data.component,
-      npmDependencies: data.npmDependencies,
-      fileDependencies: data.fileDependencies,
-    })),
-  })
+  // 添加索引文件
+  if (result.length > 0) {
+    result.push({
+      path: join(publicDir, "compositions", "index.json"),
+      //@ts-expect-error
+      data: result.map(({ data }) => ({
+        type: data.type,
+        id: data.id,
+        file: data.file.name,
+        component: data.component,
+        npmDependencies: data.npmDependencies,
+        fileDependencies: data.fileDependencies,
+      })),
+    })
+  }
 
   ensureDirSync(join(publicDir, "compositions"))
 
   const promises = result.map(({ path, data }) => {
-    const content = JSON.stringify(data, null, 2)
-    return writeFile(path, content)
+    const content = errorHandler.executeWithCatch(
+      () => JSON.stringify(data, null, 2),
+      { file: path }
+    )
+    
+    if (!content) return Promise.resolve(null)
+    
+    return errorHandler.executeWithRetry(
+      () => writeFile(path, content),
+      { file: path, timeout: 10000 }
+    )
   })
 
   await Promise.all(promises)
-
-  consola.success("Composition files generated 🎉. Happy coding!")
+  
+  // 显示错误汇总报告
+  errorHandler.showErrorReport()
+  
+  if (result.length > 0) {
+    consola.success("Composition files generated 🎉. Happy coding!")
+  } else {
+    consola.warn("No composition files were generated")
+  }
 }
 
 main().catch((err) => {
-  consola.error(err)
+  errorHandler.executeWithCatch(() => { throw err; })
   process.exit(1)
 })
